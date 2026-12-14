@@ -21,6 +21,7 @@ from .config import load_settings
 from .db import Database
 from .detection import DetectionEngine
 from .ingest import IngestService
+from .posture import TASK_TYPES, PostureService
 from .providers import build_provider
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
@@ -35,6 +36,7 @@ try:
 except Exception as exc:  # SDK absent, etc. : la console reste utilisable sans IA
     log.error("Fournisseur IA indisponible (%s) : analyste désactivé", exc)
     provider = None
+posture = PostureService(db, ai_enabled=provider is not None)
 analyst = Analyst(db, provider, settings.ai_max_per_hour, settings.hunt_interval_minutes)
 log.info("%d règles de détection chargées", len(engine.rules))
 
@@ -84,7 +86,71 @@ def ingest(payload: IngestIn) -> Dict[str, int]:
     return ingestor.ingest(payload.host.model_dump(), [e.model_dump() for e in payload.events])
 
 
+class TaskResultIn(BaseModel):
+    agent_id: str = Field(min_length=8, max_length=64)
+    status: Literal["done", "error", "rejected"]
+    result: Optional[Dict[str, Any]] = None
+    error: Optional[str] = Field(default=None, max_length=4000)
+
+
+@app.get("/api/v1/tasks", dependencies=[Depends(require_agent_token)])
+def agent_tasks(agent_id: str = Query(min_length=8, max_length=64)) -> List[Dict[str, Any]]:
+    with db.tx() as c:  # l'interrogation vaut signe de vie
+        c.execute("UPDATE hosts SET last_seen=? WHERE agent_id=?", (datetime.now(timezone.utc).isoformat(), agent_id))
+    return posture.claim_tasks(agent_id)
+
+
+@app.post("/api/v1/tasks/{task_id}/result", dependencies=[Depends(require_agent_token)])
+def agent_task_result(task_id: int, body: TaskResultIn) -> Dict[str, Any]:
+    try:
+        return posture.complete_task(task_id, body.agent_id, body.status, body.result, body.error)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc))
+    except ValueError as exc:
+        raise HTTPException(409, str(exc))
+
+
 # ---------- API du tableau de bord ----------
+class TaskIn(BaseModel):
+    type: Literal["benchmark", "patch_scan"]
+
+
+@app.post("/api/hosts/{agent_id}/tasks")
+def launch_task(agent_id: str, body: TaskIn) -> Dict[str, Any]:
+    if not db.one("SELECT 1 FROM hosts WHERE agent_id=?", (agent_id,)):
+        raise HTTPException(404, "hôte inconnu")
+    return posture.create_task(agent_id, body.type)
+
+
+@app.get("/api/hosts/{agent_id}/posture")
+def host_posture(agent_id: str) -> Dict[str, Any]:
+    host = db.one("SELECT * FROM hosts WHERE agent_id=?", (agent_id,))
+    if not host:
+        raise HTTPException(404, "hôte inconnu")
+    posture.expire_stale()
+    return {
+        "host": host,
+        "benchmark": db.one("SELECT * FROM benchmarks WHERE agent_id=? ORDER BY id DESC LIMIT 1", (agent_id,)),
+        "benchmark_history": db.query("SELECT id, created_at, score FROM benchmarks WHERE agent_id=? ORDER BY id DESC LIMIT 10", (agent_id,)),
+        "patch_scan": db.one("SELECT * FROM patch_scans WHERE agent_id=? ORDER BY id DESC LIMIT 1", (agent_id,)),
+        "tasks": db.query("SELECT id, type, status, created_at, sent_at, done_at, error FROM tasks WHERE agent_id=? "
+                          "ORDER BY id DESC LIMIT 10", (agent_id,)),
+        "open_alerts": db.query("SELECT id, source, title, level FROM alerts WHERE agent_id=? AND source IN ('benchmark','patch') "
+                                "AND status IN ('new','investigating') ORDER BY id", (agent_id,)),
+        "task_types": TASK_TYPES,
+    }
+
+
+@app.get("/api/posture")
+def fleet_posture() -> List[Dict[str, Any]]:
+    return db.query(
+        """SELECT h.agent_id, h.hostname, h.os, h.os_version, h.last_seen,
+                  (SELECT score FROM benchmarks b WHERE b.agent_id=h.agent_id ORDER BY id DESC LIMIT 1) score,
+                  (SELECT created_at FROM benchmarks b WHERE b.agent_id=h.agent_id ORDER BY id DESC LIMIT 1) benchmark_at,
+                  (SELECT security_count FROM patch_scans p WHERE p.agent_id=h.agent_id ORDER BY id DESC LIMIT 1) security_patches,
+                  (SELECT total_count FROM patch_scans p WHERE p.agent_id=h.agent_id ORDER BY id DESC LIMIT 1) total_patches,
+                  (SELECT created_at FROM patch_scans p WHERE p.agent_id=h.agent_id ORDER BY id DESC LIMIT 1) patch_at
+           FROM hosts h ORDER BY h.hostname""")
 def _since(hours: float) -> str:
     return (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat()
 
@@ -164,7 +230,7 @@ def reanalyze(alert_id: int) -> Dict[str, Any]:
         raise HTTPException(400, "aucun fournisseur IA configuré")
     with db.tx() as c:
         if not c.execute("UPDATE alerts SET ai_status='pending', ai_error=NULL WHERE id=? AND source='rule'", (alert_id,)).rowcount:
-            raise HTTPException(404, "alerte introuvable ou issue de la chasse IA")
+            raise HTTPException(404, "alerte introuvable ou non issue d'une règle de détection")
     return {"id": alert_id, "ai_status": "pending"}
 
 
@@ -182,6 +248,16 @@ def events(host: Optional[str] = None, category: Optional[str] = None, q: Option
         sql += " AND (data LIKE ? OR action LIKE ? OR hostname LIKE ?)"
         params += [f"%{q}%"] * 3
     return db.query(sql + " ORDER BY timestamp DESC LIMIT ?", tuple(params + [limit]))
+
+
+@app.post("/api/benchmarks/{bench_id}/summarize")
+def resummarize(bench_id: int) -> Dict[str, Any]:
+    if provider is None:
+        raise HTTPException(400, "aucun fournisseur IA configuré")
+    with db.tx() as c:
+        if not c.execute("UPDATE benchmarks SET ai_status='pending', ai_error=NULL WHERE id=?", (bench_id,)).rowcount:
+            raise HTTPException(404, "benchmark introuvable")
+    return {"id": bench_id, "ai_status": "pending"}
 
 
 @app.get("/api/hunts")

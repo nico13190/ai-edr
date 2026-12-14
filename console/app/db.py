@@ -48,9 +48,34 @@ CREATE TABLE IF NOT EXISTS hunts (
     window_start TEXT, window_end TEXT,
     report TEXT, model TEXT, error TEXT
 );
+
+CREATE TABLE IF NOT EXISTS tasks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    agent_id TEXT, type TEXT, params TEXT,
+    status TEXT DEFAULT 'queued',  -- queued | sent | done | error | rejected | expired
+    created_at TEXT, sent_at TEXT, done_at TEXT,
+    result TEXT, error TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_tasks_agent ON tasks(agent_id, status);
+
+CREATE TABLE IF NOT EXISTS benchmarks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    agent_id TEXT, task_id INTEGER, created_at TEXT,
+    name TEXT, score REAL, passed INTEGER, failed INTEGER, unknown INTEGER,
+    checks TEXT,
+    ai_status TEXT DEFAULT 'pending', ai_summary TEXT, ai_model TEXT, ai_error TEXT
+);
+
+CREATE TABLE IF NOT EXISTS patch_scans (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    agent_id TEXT, task_id INTEGER, created_at TEXT,
+    os_version TEXT, sources TEXT, items TEXT,
+    security_count INTEGER, total_count INTEGER
+);
 """
 
-JSON_COLS = {"data", "mitre", "event_ids", "ai_analysis", "report"}
+JSON_COLS = {"data", "mitre", "event_ids", "ai_analysis", "report", "params", "result", "checks",
+             "ai_summary", "sources", "items"}
 
 
 class Database:

@@ -29,6 +29,21 @@ L'IA ne lit pas tout le flux brut, ce qui serait coûteux et bruyant. Elle inter
 
 **Maîtrise des coûts.** `AI_MAX_PER_HOUR` plafonne les appels, `AI_MIN_LEVEL` filtre les alertes à trier, la déduplication regroupe les alertes répétées (même règle, même hôte) et les alertes les plus graves passent en premier.
 
+## Conformité : benchmark de sécurité et patch management
+
+Depuis l'onglet **Conformité** de la console, on lance sur une machine :
+
+- **Un benchmark de durcissement** inspiré des CIS Benchmarks, avec 11 à 13 contrôles par OS. Exemples : FileVault, BitLocker, SIP, Gatekeeper, pare-feu, Defender, UAC, SMBv1, configuration SSH, ASLR, AppArmor/SELinux, verrouillage d'écran, comptes invités, services exposés, permissions des clés SSH. Le résultat est un score pondéré par la sévérité, avec pour chaque contrôle la preuve observée, la remédiation et le mapping MITRE ATT&CK.
+- **Un scan des correctifs**, côté évaluation : macOS (`softwareupdate`, Homebrew, fraîcheur des définitions XProtect), Linux (apt, dnf) et Windows (Windows Update). Les correctifs de sécurité de l'OS et du navigateur sont distingués des simples montées de version majeures et des logiciels tiers.
+
+Les contrôles en échec et les correctifs manquants deviennent des **alertes à état** : elles restent ouvertes tant que le problème existe et **se clôturent automatiquement** au scan suivant une fois corrigé. L'IA en tire une **synthèse priorisée** : niveau de risque, priorités classées selon le rapport bénéfice/effort, points forts.
+
+**Choix de sécurité**
+
+- *Mode pull.* La console ne se connecte jamais à l'agent : c'est l'agent qui demande son travail (`GET /api/v1/tasks`).
+- *Liste blanche de tâches.* L'agent n'exécute que `benchmark` et `patch_scan`, en lecture seule. La console ne peut pas lui faire lancer une commande arbitraire : même compromise, elle ne devient pas un outil de prise de contrôle du parc.
+- *Garde-fou sur les conseils de l'IA* (`console/app/safety.py`). Lors des essais, le modèle local a proposé `sudo spctl --master-disable` pour « activer le pare-feu », une commande qui désactive en réalité Gatekeeper. Deux protections en découlent. D'une part, l'IA reçoit désormais les remédiations vérifiées et a l'interdiction d'inventer des commandes. D'autre part, un filtre déterministe, indépendant du modèle, signale toute commande qui désactiverait une protection.
+
 ## Démarrage rapide
 
 Prérequis : Python 3.10 ou plus pour la console (3.12 recommandé), Python 3.9 ou plus pour l'agent.
@@ -91,12 +106,19 @@ Modificateurs disponibles : `contains`, `startswith`, `endswith`, `re`, `in`, `g
 cd console && ../.venv/bin/python -m pytest -q
 ```
 
-Les tests couvrent les règles, les seuils temporels, l'authentification des agents, la déduplication, l'isolation des logs dans le prompt et le stockage des verdicts.
+Les tests (28) couvrent :
+- la détection : règles, seuils temporels, déduplication ;
+- l'ingestion : authentification des agents ;
+- l'IA : isolation des logs dans le prompt, stockage des verdicts ;
+- la conformité : canal de tâches (liste blanche, résultat déposé par un autre agent), alertes de posture auto-clôturées, analyseurs de correctifs ;
+- le garde-fou contre les commandes dangereuses.
 
 ## Limites connues et feuille de route
 
 - **Télémétrie par sondage.** L'agent interroge l'état du système toutes les N secondes, donc les processus très brefs (`whoami`, `id`) peuvent lui échapper. Étape suivante : des sources noyau, à savoir Endpoint Security Framework sur macOS, eBPF ou auditd sur Linux, ETW ou Sysmon sur Windows.
 - **Transport.** Le jeton est aujourd'hui partagé entre tous les agents. Il faudra des jetons par agent, du TLS et du mTLS, et une authentification sur le tableau de bord. En l'état, la console n'écoute que sur 127.0.0.1.
 - **Réponse.** Prévoir des actions pilotées depuis la console (tuer un processus, isoler l'hôte, mettre un fichier en quarantaine), avec validation humaine.
+- **Déploiement des correctifs.** Le patch management couvre aujourd'hui l'inventaire et l'évaluation. Le déploiement (installation planifiée, redémarrage, retour arrière) demandera des droits administrateur, une validation humaine et des tâches signées.
+- **Benchmark.** Les contrôles indéterminés sans droits administrateur (BitLocker, journaux) demandent de lancer l'agent en administrateur. Il reste aussi à importer des profils CIS ou OpenSCAP complets.
 - **Échelle.** SQLite suffit pour un lab. Au-delà : PostgreSQL ou OpenSearch, une file de messages, Docker Compose.
 - **Règles.** Import de règles Sigma officielles, et boucle de retour : les verdicts « faux positif » des analystes alimenteraient les exclusions.

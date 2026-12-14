@@ -58,6 +58,11 @@
   .conf { height: 6px; background: var(--panel2); border-radius: 3px; overflow: hidden; width: 120px; display: inline-block; vertical-align: middle; }
   .conf > div { height: 100%; background: var(--accent); }
   svg text { fill: var(--muted); font-size: 10px; }
+  .score { font-size: 34px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .st-pass { color: var(--low); } .st-fail { color: var(--crit); } .st-unknown { color: var(--muted); }
+  .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  .sub { font-size: 12px; color: var(--muted); }
+  .src-tag { font-size: 10px; padding: 0 5px; border-radius: 3px; background: var(--panel2); color: var(--muted); border: 1px solid var(--line); margin-right: 4px; }
 </style>
 </head>
 <body>
@@ -67,6 +72,7 @@
     <button data-tab="alerts" class="active">Alertes</button>
     <button data-tab="events">Événements</button>
     <button data-tab="hosts">Hôtes</button>
+    <button data-tab="posture">Conformité</button>
     <button data-tab="hunts">Chasse IA</button>
     <button data-tab="rules">Règles</button>
   </nav>
@@ -101,6 +107,13 @@
 
   <section id="tab-hosts" class="hidden">
     <div class="card"><table><thead><tr><th>Hôte</th><th>OS</th><th>Agent</th><th>Dernier contact</th><th>Événements</th><th>Alertes ouvertes</th></tr></thead><tbody id="hostRows"></tbody></table></div>
+  </section>
+
+  <section id="tab-posture" class="hidden">
+    <div class="split" style="grid-template-columns:minmax(0,.8fr) minmax(0,1.6fr)">
+      <div class="card"><h3>Parc</h3><table><thead><tr><th>Machine</th><th>Score</th><th>Correctifs sécu</th></tr></thead><tbody id="fleetRows"></tbody></table></div>
+      <div class="card" id="postureDetail"><div class="empty">Sélectionne une machine.</div></div>
+    </div>
   </section>
 
   <section id="tab-hunts" class="hidden">
@@ -157,11 +170,11 @@ async function loadAlerts() {
   const f = document.getElementById("alertFilter").value;
   const rows = await api(`/api/alerts?status=${encodeURIComponent(f)}`);
   document.getElementById("alertRows").innerHTML = rows.map(a => {
-    const v = a.ai_verdict || a.ai_status;
+    const v = a.ai_verdict || a.ai_status, posture = a.source === "benchmark" || a.source === "patch";
     return `<tr class="click ${a.id === selected ? "sel" : ""}" data-id="${a.id}">
       <td>${pill("lv-" + a.level, a.level)}</td>
-      <td>${a.source === "ai_hunt" ? '<span class="tag">IA</span>' : ""}${esc(a.title)}${a.count > 1 ? ` <span class="muted">×${a.count}</span>` : ""}<br><span class="muted mono">${(a.mitre || []).map(esc).join(" ")}</span></td>
-      <td>${esc(a.hostname)}</td><td>${pill("vd-" + v, VERDICT[v] || v)}</td><td class="muted">${ago(a.last_seen)}</td></tr>`;
+      <td>${a.source === "ai_hunt" ? '<span class="tag">IA</span>' : ""}${a.source === "benchmark" ? '<span class="tag">CIS</span>' : ""}${a.source === "patch" ? '<span class="tag">PATCH</span>' : ""}${esc(a.title)}${a.count > 1 ? ` <span class="muted">×${a.count}</span>` : ""}<br><span class="muted mono">${(a.mitre || []).map(esc).join(" ")}</span></td>
+      <td>${esc(a.hostname)}</td><td>${posture ? pill("vd-skipped", "Posture") : pill("vd-" + v, VERDICT[v] || v)}</td><td class="muted">${ago(a.last_seen)}</td></tr>`;
   }).join("") || `<tr><td colspan="5" class="empty">Aucune alerte. Lance un agent ou le simulateur d'attaque.</td></tr>`;
   document.querySelectorAll("#alertRows tr[data-id]").forEach(tr => tr.onclick = () => showAlert(+tr.dataset.id));
 }
@@ -179,11 +192,14 @@ async function showAlert(id) {
       ${ai.title ? `<p><b>${esc(ai.title)}</b></p>` : ""}<p>${esc(ai.summary)}</p>
       ${ai.attack_narrative ? `<div class="section"><h4>Scénario reconstitué</h4><p>${esc(ai.attack_narrative)}</p></div>` : ""}
       ${ai.evidence ? `<div class="section"><h4>Preuves</h4>${list(ai.evidence)}</div>` : ""}
-      ${ai.recommended_actions ? `<div class="section"><h4>Actions recommandées</h4>${list(ai.recommended_actions)}</div>` : ""}
+      ${ai.recommended_actions ? `<div class="section"><h4>Actions recommandées</h4>${list(ai.recommended_actions)}
+        ${(ai.unsafe_actions || []).map(u => `<div class="ev hit">${pill("vd-error", "⚠ Dangereux")} « ${esc(u.text)} » ${esc(u.unsafe)} : ne pas exécuter.</div>`).join("")}</div>` : ""}
       ${ai.false_positive_hypotheses ? `<div class="section"><h4>Hypothèses de faux positif</h4>${list(ai.false_positive_hypotheses)}</div>` : ""}
       ${(ai.mitre_techniques || []).length ? `<div class="section"><h4>MITRE ATT&amp;CK (IA)</h4>${ai.mitre_techniques.map(m => mitreTag(m.id) + (m.name ? ` <span class="muted">${esc(m.name)}</span>` : "")).join("<br>")}</div>` : ""}
       <p class="muted" style="font-size:12px">Modèle : ${esc(a.ai_model)}</p>`;
   else if (a.ai_status === "error") aiHtml = `<p>${pill("vd-error", "Erreur")} ${esc(a.ai_error)}</p>`;
+  else if (a.source === "benchmark" || a.source === "patch") aiHtml = `<p>Alerte de posture : elle reste ouverte tant que le problème est présent et se clôture automatiquement au prochain scan s'il est corrigé.
+      La synthèse et les priorités de l'IA sont dans l'onglet <b>Conformité</b>.</p><p style="white-space:pre-line">${esc(a.description)}</p>`;
   else if (a.ai_status === "skipped") aiHtml = `<p class="muted">Alerte sous le seuil d'analyse IA (AI_MIN_LEVEL) ou IA désactivée.</p>`;
   else aiHtml = `<p>${pill("vd-pending", "Analyse en cours…")} L'analyste IA traite les alertes par ordre de gravité.</p>`;
 
@@ -246,9 +262,92 @@ async function loadRules() {
     <td>${esc(r.category)}</td><td>${r.mitre.map(mitreTag).join("")}</td></tr>`).join("");
 }
 
-const loaders = { alerts: loadAlerts, events: loadEvents, hosts: loadHosts, hunts: loadHunts, rules: loadRules };
+// ---------- Conformité : benchmark de durcissement + patch management ----------
+// Rafraîchit l'onglet seulement si une tâche/synthèse est en cours, et ne redessine que si les données ont changé
+// (sinon les boutons seraient remplacés sous le curseur pendant un clic).
+let postureHost = null, postureBusy = false, fleetKey = "", postureKey = "";
+const TASK_STATUS = { queued: "En file (attente de l'agent)", sent: "En cours sur l'agent", done: "Terminé", error: "Erreur", rejected: "Refusé par l'agent", expired: "Expiré" };
+const KIND = { os_security: "Sécurité OS", security: "Sécurité", browser: "Navigateur", upgrade: "Mise à niveau majeure", app: "Logiciel tiers" };
+const scoreColor = s => s == null ? "var(--muted)" : s >= 85 ? "var(--low)" : s >= 65 ? "var(--med)" : "var(--crit)";
+
+async function loadPosture() {
+  const fleet = await api("/api/posture");
+  if (!postureHost && fleet.length) postureHost = fleet[0].agent_id;
+  const key = JSON.stringify([postureHost, fleet.map(h => ({ ...h, last_seen: null }))]);
+  if (key !== fleetKey) { fleetKey = key; renderFleet(fleet); }
+  if (postureHost) await showPosture(postureHost);
+}
+
+function renderFleet(fleet) {
+  document.getElementById("fleetRows").innerHTML = fleet.map(h => `<tr class="click ${h.agent_id === postureHost ? "sel" : ""}" data-id="${esc(h.agent_id)}">
+      <td><b>${esc(h.hostname)}</b><br><span class="sub">${esc(h.os)} · benchmark ${h.benchmark_at ? ago(h.benchmark_at) : "jamais"}</span></td>
+      <td><span style="color:${scoreColor(h.score)};font-weight:700">${h.score ?? "—"}</span></td>
+      <td>${h.security_patches ?? "—"} <span class="sub">/ ${h.total_patches ?? "—"}</span></td></tr>`).join("")
+    || `<tr><td colspan="3" class="empty">Aucune machine.</td></tr>`;
+  document.querySelectorAll("#fleetRows tr[data-id]").forEach(tr => tr.onclick = () => { postureHost = tr.dataset.id; loadPosture(); });
+}
+
+async function showPosture(agentId, force = false) {
+  const p = await api(`/api/hosts/${encodeURIComponent(agentId)}/posture`), b = p.benchmark, s = p.patch_scan;
+  const key = JSON.stringify({ ...p, host: { ...p.host, last_seen: null } });
+  if (!force && key === postureKey) return;
+  postureKey = key;
+  const running = t => p.tasks.some(x => x.type === t && (x.status === "queued" || x.status === "sent"));
+  postureBusy = running("benchmark") || running("patch_scan") || (b && ["pending", "running"].includes(b.ai_status));
+  const ai = b && b.ai_summary;
+  let aiHtml = '<span class="muted">Lance un benchmark pour obtenir la synthèse de l\'IA.</span>';
+  if (b && b.ai_status === "done" && ai) aiHtml = `
+      <div class="row">${pill("lv-" + ai.risk_level, "risque " + ai.risk_level)}<span class="sub">${esc(b.ai_model)}</span></div>
+      <p>${esc(ai.summary)}</p>
+      <div class="section"><h4>Priorités <span class="sub">— générées par l'IA : vérifie chaque commande avant de l'exécuter</span></h4>${(ai.priorities || []).map((x, i) => `<div class="ev ${x.unsafe ? "hit" : ""}"><b>${i + 1}. ${esc(x.title)}</b> <span class="tag">${esc(x.effort)}</span><br>
+        <span class="muted">Pourquoi :</span> ${esc(x.why)}<br><span class="muted">Comment :</span> <span style="white-space:pre-line">${esc(x.how)}</span>
+        ${x.unsafe ? `<br>${pill("vd-error", "⚠ Commande dangereuse bloquée")} <b style="color:var(--crit)">Cette instruction ${esc(x.unsafe)} : ne pas l'exécuter. Utilise la remédiation du contrôle ci-dessous.</b>` : ""}</div>`).join("")}</div>
+      ${(ai.strengths || []).length ? `<div class="section"><h4>Points forts</h4><ul>${ai.strengths.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>` : ""}`;
+  else if (b && (b.ai_status === "pending" || b.ai_status === "running")) aiHtml = `${pill("vd-pending", "Synthèse en cours…")} <span class="muted">L'IA attend la fin du scan de correctifs s'il y en a un en cours.</span>`;
+  else if (b && b.ai_status === "error") aiHtml = `${pill("vd-error", "Erreur")} ${esc(b.ai_error)} <button class="btn" id="resum">Relancer</button>`;
+  else if (b && b.ai_status === "skipped") aiHtml = '<span class="muted">IA désactivée.</span>';
+
+  const checks = b ? [...b.checks].sort((x, y) => ({ fail: 0, unknown: 1, pass: 2 }[x.status] - { fail: 0, unknown: 1, pass: 2 }[y.status])) : [];
+  const items = s ? [...s.items].sort((x, y) => ["critical", "high", "medium", "low"].indexOf(x.severity) - ["critical", "high", "medium", "low"].indexOf(y.severity)) : [];
+  document.getElementById("postureDetail").innerHTML = `<div class="detail">
+    <div class="row"><h2 style="margin:0">${esc(p.host.hostname)}</h2><span class="sub">${esc(p.host.os_version)}</span><span style="flex:1"></span>
+      <button class="btn primary" data-task="benchmark" ${running("benchmark") ? "disabled" : ""}>${running("benchmark") ? "Benchmark en cours…" : "Lancer un benchmark"}</button>
+      <button class="btn primary" data-task="patch_scan" ${running("patch_scan") ? "disabled" : ""}>${running("patch_scan") ? "Scan en cours…" : "Scanner les correctifs"}</button></div>
+    <div class="row section">
+      <div class="kpi" style="flex:1"><div class="score" style="color:${scoreColor(b?.score)}">${b?.score ?? "—"}<span class="sub">/100</span></div>
+        <div class="l">Score de durcissement${b ? ` · ${b.passed} OK · ${b.failed} échecs · ${b.unknown} indéterminés · ${ago(b.created_at)}` : ""}</div></div>
+      <div class="kpi" style="flex:1"><div class="score" style="color:${s?.security_count ? "var(--crit)" : "var(--low)"}">${s?.security_count ?? "—"}</div>
+        <div class="l">Correctifs de sécurité manquants${s ? ` · ${s.total_count} mises à jour au total · ${ago(s.created_at)}` : ""}</div></div>
+      <div class="kpi" style="flex:1"><div class="score">${p.open_alerts.length}</div><div class="l">Alertes de posture ouvertes</div></div>
+    </div>
+    <div class="section"><h4>Synthèse de l'IA</h4><div class="ai-box">${aiHtml}</div></div>
+    <div class="section"><h4>Contrôles de durcissement ${b ? `<span class="sub">— ${esc(b.name)}</span>` : ""}</h4>
+      ${b ? `<table><thead><tr><th>État</th><th>Contrôle</th><th>Constat</th></tr></thead><tbody>${checks.map(c => `<tr>
+        <td class="st-${c.status}"><b>${{ pass: "✔ OK", fail: "✘ Échec", unknown: "? Indét." }[c.status]}</b><br>${pill("lv-" + c.severity, c.severity)}</td>
+        <td><b>${esc(c.title)}</b><br><span class="sub">${esc(c.category)} · ${esc(c.reference)}</span> ${(c.mitre || []).map(mitreTag).join("")}</td>
+        <td class="mono">${esc(c.evidence)}${c.status !== "pass" ? `<br><span style="color:var(--accent)">→ ${esc(c.remediation)}</span>` : ""}</td></tr>`).join("")}</tbody></table>`
+      : '<p class="muted">Aucun benchmark pour cette machine.</p>'}</div>
+    <div class="section"><h4>Correctifs</h4>
+      ${s ? `<div class="sub" style="margin-bottom:6px">${s.sources.map(x => `<span class="src-tag">${esc(x.name)}</span>${esc(x.note)}`).join(" · ")}</div>
+      <table><thead><tr><th>Type</th><th>Logiciel</th><th>Installé → disponible</th></tr></thead><tbody>${items.map(i => `<tr>
+        <td>${pill("lv-" + i.severity, KIND[i.kind] || i.kind)}</td><td><b>${esc(i.name)}</b><br><span class="sub">${esc(i.source)}${i.restart ? " · redémarrage requis" : ""}</span></td>
+        <td class="mono">${esc(i.installed || "—")} → ${esc(i.available || "—")}</td></tr>`).join("") || '<tr><td colspan="3" class="muted">Aucune mise à jour en attente 🎉</td></tr>'}</tbody></table>`
+      : '<p class="muted">Aucun scan de correctifs pour cette machine.</p>'}</div>
+    <div class="section"><h4>Historique des tâches</h4>${p.tasks.map(t => `<div class="sub">#${t.id} ${esc(p.task_types[t.type] || t.type)} — <b>${esc(TASK_STATUS[t.status] || t.status)}</b> · ${ago(t.created_at)}${t.error ? ` · ${esc(t.error)}` : ""}</div>`).join("") || '<span class="muted">—</span>'}</div>
+  </div>`;
+  document.querySelectorAll("#postureDetail [data-task]").forEach(btn => btn.onclick = async () => {
+    btn.disabled = true;
+    await api(`/api/hosts/${encodeURIComponent(agentId)}/tasks`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ type: btn.dataset.task }) });
+    showPosture(agentId);
+  });
+  const rs = document.getElementById("resum");
+  if (rs) rs.onclick = async () => { await api(`/api/benchmarks/${b.id}/summarize`, { method: "POST" }); showPosture(agentId); };
+}
+
+const loaders = { alerts: loadAlerts, events: loadEvents, hosts: loadHosts, posture: loadPosture, hunts: loadHunts, rules: loadRules };
 document.querySelectorAll("#nav button").forEach(b => b.onclick = () => {
   tab = b.dataset.tab;
+  fleetKey = postureKey = "";  // redessin complet à l'ouverture de l'onglet
   document.querySelectorAll("#nav button").forEach(x => x.classList.toggle("active", x === b));
   Object.keys(loaders).forEach(k => document.getElementById("tab-" + k).classList.toggle("hidden", k !== tab));
   loaders[tab]();
@@ -263,6 +362,7 @@ async function refresh() {
     await loadStats();
     if (tab === "alerts") { await loadAlerts(); if (selected) await showAlert(selected); }
     else if (tab === "hosts" || tab === "hunts") await loaders[tab]();
+    else if (tab === "posture" && postureBusy) await loadPosture();
   } catch (e) { console.error(e); }
 }
 refresh(); setInterval(refresh, 5000);
