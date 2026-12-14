@@ -1,0 +1,48 @@
+# Persistance et fichiers sensibles
+id: persist-new-autostart
+title: Nouveau mécanisme de démarrage automatique
+description: Création d'un LaunchAgent/LaunchDaemon, d'une tâche cron, d'un service systemd ou d'une clé Run.
+level: high
+mitre: [T1543.001, T1053.003, T1543.002, T1547.001]
+category: persistence
+action: [persistence_created, persistence_modified]
+---
+id: file-privilege-config
+title: Modification d'un fichier de privilèges ou d'accès
+description: sudoers, passwd, shadow, PAM, sshd_config ou ld.so.preload modifié.
+level: high
+mitre: [T1548.003, T1098, T1574.006]
+category: file
+action: [file_modified, file_created]
+match:
+  data.path|re: '(sudoers|/etc/passwd|/etc/shadow|pam\.d|sshd_config|ld\.so\.preload)'
+---
+id: file-ssh-authorized-keys
+title: Clé SSH autorisée ajoutée ou modifiée
+description: Modification d'authorized_keys, technique de persistance d'accès distant.
+level: high
+mitre: [T1098.004]
+category: file
+action: [file_modified, file_created]
+match:
+  data.path|endswith: authorized_keys
+---
+id: file-hosts-modified
+title: Fichier hosts modifié
+description: Redirection DNS locale possible (phishing, blocage d'antivirus).
+level: medium
+mitre: [T1565.001]
+category: file
+action: [file_modified, file_created]
+match:
+  data.path|re: '(/etc/hosts|drivers\\etc\\hosts)$'
+---
+id: file-shell-profile
+title: Profil de shell modifié
+description: .zshrc/.bashrc/.profile modifié, peut servir à exécuter du code à chaque session.
+level: low
+mitre: [T1546.004]
+category: file
+action: [file_modified, file_created]
+match:
+  data.path|re: '\.(zshrc|zprofile|bashrc|bash_profile|profile)$'

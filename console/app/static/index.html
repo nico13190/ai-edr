@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI-EDR · Console SOC</title>
+<style>
+  :root {
+    --bg: #0b0f14; --panel: #121821; --panel2: #18202b; --line: #243040; --text: #d7e0ea; --muted: #8394a7;
+    --accent: #4cc2ff; --crit: #ff4d6a; --high: #ff8a3d; --med: #f5c542; --low: #5ad19a; --info: #7c8ea3;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif; }
+  header { display: flex; align-items: center; gap: 24px; padding: 12px 20px; border-bottom: 1px solid var(--line); background: var(--panel); position: sticky; top: 0; z-index: 5; }
+  .brand { font-weight: 700; letter-spacing: .5px; } .brand span { color: var(--accent); }
+  nav { display: flex; gap: 4px; }
+  nav button { background: none; border: 0; color: var(--muted); padding: 8px 12px; border-radius: 6px; cursor: pointer; font: inherit; }
+  nav button.active, nav button:hover { background: var(--panel2); color: var(--text); }
+  .ai-badge { margin-left: auto; font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 8px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--low); box-shadow: 0 0 8px var(--low); }
+  .dot.off { background: var(--info); box-shadow: none; }
+  main { padding: 16px 20px; }
+  .kpis { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .kpi { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+  .kpi .v { font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .kpi .l { color: var(--muted); font-size: 12px; }
+  .kpi.chart { grid-column: span 2; }
+  .split { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .card h3 { margin: 0; padding: 12px 14px; font-size: 13px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); border-bottom: 1px solid var(--line); display: flex; gap: 8px; align-items: center; }
+  .card h3 .sp { flex: 1; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 500; font-size: 12px; }
+  tr.click { cursor: pointer; } tr.click:hover, tr.sel { background: var(--panel2); }
+  .mono { font-family: var(--mono); font-size: 12px; word-break: break-all; }
+  .muted { color: var(--muted); }
+  .pill { display: inline-block; padding: 1px 8px; border-radius: 99px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .4px; white-space: nowrap; }
+  .lv-critical { background: #ff4d6a22; color: var(--crit); } .lv-high { background: #ff8a3d22; color: var(--high); }
+  .lv-medium { background: #f5c54222; color: var(--med); } .lv-low { background: #5ad19a22; color: var(--low); } .lv-info { background: #7c8ea322; color: var(--info); }
+  .vd-true_positive { background: #ff4d6a; color: #fff; } .vd-suspicious_needs_review { background: #f5c542; color: #111; }
+  .vd-benign { background: #2d3b4d; color: var(--muted); } .vd-pending, .vd-running { background: #4cc2ff22; color: var(--accent); }
+  .vd-error { background: #ff4d6a22; color: var(--crit); } .vd-skipped { background: #2d3b4d; color: var(--muted); }
+  .tag { display: inline-block; font-family: var(--mono); font-size: 11px; padding: 1px 6px; border: 1px solid var(--line); border-radius: 4px; margin: 0 4px 4px 0; color: var(--accent); }
+  .detail { padding: 14px; } .detail h2 { margin: 4px 0 8px; font-size: 18px; }
+  .section { margin-top: 16px; } .section h4 { margin: 0 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); }
+  .ai-box { background: linear-gradient(180deg, #4cc2ff10, transparent); border: 1px solid #4cc2ff40; border-radius: 8px; padding: 12px; }
+  ul { margin: 4px 0; padding-left: 18px; } li { margin: 2px 0; }
+  .ev { font-family: var(--mono); font-size: 12px; padding: 6px 8px; border-left: 2px solid var(--line); margin: 4px 0; background: var(--panel2); word-break: break-all; }
+  .ev.hit { border-left-color: var(--crit); }
+  .btn { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px; cursor: pointer; font: inherit; font-size: 12px; }
+  .btn:hover { border-color: var(--accent); } .btn.primary { background: var(--accent); color: #002033; border-color: var(--accent); font-weight: 600; }
+  input, select { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; font: inherit; font-size: 13px; }
+  .filters { display: flex; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+  .empty { padding: 40px; text-align: center; color: var(--muted); }
+  .hidden { display: none; }
+  .conf { height: 6px; background: var(--panel2); border-radius: 3px; overflow: hidden; width: 120px; display: inline-block; vertical-align: middle; }
+  .conf > div { height: 100%; background: var(--accent); }
+  svg text { fill: var(--muted); font-size: 10px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">AI<span>·</span>EDR <span class="muted" style="font-weight:400">console SOC</span></div>
+  <nav id="nav">
+    <button data-tab="alerts" class="active">Alertes</button>
+    <button data-tab="events">Événements</button>
+    <button data-tab="hosts">Hôtes</button>
+    <button data-tab="hunts">Chasse IA</button>
+    <button data-tab="rules">Règles</button>
+  </nav>
+  <div class="ai-badge"><span class="dot" id="aiDot"></span><span id="aiLabel">IA…</span></div>
+</header>
+<main>
+  <section class="kpis" id="kpis"></section>
+
+  <section id="tab-alerts">
+    <div class="split">
+      <div class="card">
+        <h3>Alertes <span class="sp"></span>
+          <select id="alertFilter"><option value="open">Ouvertes</option><option value="">Toutes</option>
+            <option value="true_positive">Vrais positifs</option><option value="false_positive">Faux positifs</option><option value="closed">Clôturées</option></select>
+        </h3>
+        <table><thead><tr><th>Niveau</th><th>Alerte</th><th>Hôte</th><th>Verdict IA</th><th>Vu</th></tr></thead><tbody id="alertRows"></tbody></table>
+      </div>
+      <div class="card" id="alertDetail"><div class="empty">Sélectionne une alerte pour voir l'analyse de l'IA.</div></div>
+    </div>
+  </section>
+
+  <section id="tab-events" class="hidden">
+    <div class="card">
+      <div class="filters">
+        <input id="evQ" placeholder="Recherche (cmdline, chemin, IP…)" style="flex:1">
+        <select id="evCat"><option value="">Toutes catégories</option><option>process</option><option>network</option><option>file</option><option>persistence</option><option>auth</option></select>
+        <button class="btn" id="evGo">Filtrer</button>
+      </div>
+      <table><thead><tr><th>Horodatage</th><th>Hôte</th><th>Type</th><th>Détails</th></tr></thead><tbody id="evRows"></tbody></table>
+    </div>
+  </section>
+
+  <section id="tab-hosts" class="hidden">
+    <div class="card"><table><thead><tr><th>Hôte</th><th>OS</th><th>Agent</th><th>Dernier contact</th><th>Événements</th><th>Alertes ouvertes</th></tr></thead><tbody id="hostRows"></tbody></table></div>
+  </section>
+
+  <section id="tab-hunts" class="hidden">
+    <div class="card"><h3>Rapports de chasse <span class="sp"></span><button class="btn primary" id="huntNow">Lancer une chasse maintenant</button></h3><div id="huntList"></div></div>
+  </section>
+
+  <section id="tab-rules" class="hidden">
+    <div class="card"><table><thead><tr><th>Niveau</th><th>Règle</th><th>Catégorie</th><th>MITRE ATT&amp;CK</th></tr></thead><tbody id="ruleRows"></tbody></table></div>
+  </section>
+</main>
+
+<script>
+// Toutes les données affichées viennent d'endpoints potentiellement compromis : on échappe systématiquement (anti-XSS).
+const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const api = (p, o) => fetch(p, o).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); });
+const ago = iso => { if (!iso) return "—"; const s = (Date.now() - new Date(iso)) / 1000;
+  return s < 60 ? `${Math.floor(s)} s` : s < 3600 ? `${Math.floor(s/60)} min` : s < 86400 ? `${Math.floor(s/3600)} h` : `${Math.floor(s/86400)} j`; };
+const pill = (cls, txt) => `<span class="pill ${cls}">${esc(txt)}</span>`;
+const VERDICT = { true_positive: "Vrai positif", suspicious_needs_review: "À investiguer", benign: "Bénin", pending: "En file", running: "Analyse…", error: "Erreur IA", skipped: "Non analysé" };
+const STATUS = { new: "Nouvelle", investigating: "En cours", true_positive: "Vrai positif", false_positive: "Faux positif", closed: "Clôturée" };
+const mitreUrl = id => `https://attack.mitre.org/techniques/${id.replace(".", "/")}/`;
+const mitreTag = id => `<a class="tag" target="_blank" rel="noopener" href="${esc(mitreUrl(id))}">${esc(id)}</a>`;
+let selected = null, tab = "alerts";
+
+function eventLine(e) {
+  const d = e.data || {};
+  switch (e.category) {
+    case "process": return `${d.parent_name ? esc(d.parent_name) + " → " : ""}<b>${esc(d.name)}</b> <span class="muted">pid ${esc(d.pid)} · ${esc(d.user)}</span><br>${esc(d.cmdline)}`;
+    case "network": return `${esc(d.process_name)} ${esc(d.local_ip)}:${esc(d.local_port)} → ${esc(d.remote_ip ?? "*")}:${esc(d.remote_port ?? "")}`;
+    case "file": case "persistence": return `${esc(d.path)}${d.content_preview || d.value ? `<br><span class="muted">${esc((d.content_preview || d.value).slice(0, 240))}</span>` : ""}`;
+    case "auth": return `${esc(d.user ?? "")} ${esc(d.ip ?? "")} ${esc(d.command ?? "")}<br><span class="muted">${esc((d.raw || "").slice(0, 200))}</span>`;
+    default: return esc(JSON.stringify(d));
+  }
+}
+
+async function loadStats() {
+  const s = await api("/api/stats");
+  const oa = s.open_alerts, tp = s.ai_verdicts.true_positive || 0;
+  const buckets = {}; s.timeline.forEach(t => buckets[t.bucket] = (buckets[t.bucket] || 0) + t.n);
+  const vals = Object.values(buckets), max = Math.max(1, ...vals), w = 300 / Math.max(vals.length, 1);
+  const bars = vals.map((v, i) => `<rect x="${i*w}" y="${40 - v/max*38}" width="${Math.max(w-1,1)}" height="${v/max*38}" fill="#4cc2ff" opacity=".7"/>`).join("");
+  document.getElementById("kpis").innerHTML = `
+    <div class="kpi"><div class="v">${s.hosts_online}/${s.hosts_total}</div><div class="l">Hôtes en ligne</div></div>
+    <div class="kpi"><div class="v">${s.events_24h.toLocaleString("fr")}</div><div class="l">Événements 24 h</div></div>
+    <div class="kpi"><div class="v" style="color:var(--crit)">${(oa.critical||0) + (oa.high||0)}</div><div class="l">Alertes critiques / hautes ouvertes</div></div>
+    <div class="kpi"><div class="v">${tp} <span class="muted" style="font-size:14px">/ ${s.ai_pending} en file</span></div><div class="l">Vrais positifs confirmés par l'IA</div></div>
+    <div class="kpi chart"><svg viewBox="0 0 300 52" width="100%" height="44" preserveAspectRatio="none">${bars}</svg><div class="l">Volume d'événements, 6 dernières heures</div></div>`;
+  document.getElementById("aiDot").className = "dot" + (s.ai_provider === "none" || s.ai_error ? " off" : "");
+  document.getElementById("aiLabel").textContent = s.ai_provider === "none" ? "Analyste IA désactivé"
+    : s.ai_error ? `IA en pause : ${s.ai_error}` : `Analyste IA : ${s.ai_provider} · ${s.ai_model}`;
+}
+
+async function loadAlerts() {
+  const f = document.getElementById("alertFilter").value;
+  const rows = await api(`/api/alerts?status=${encodeURIComponent(f)}`);
+  document.getElementById("alertRows").innerHTML = rows.map(a => {
+    const v = a.ai_verdict || a.ai_status;
+    return `<tr class="click ${a.id === selected ? "sel" : ""}" data-id="${a.id}">
+      <td>${pill("lv-" + a.level, a.level)}</td>
+      <td>${a.source === "ai_hunt" ? '<span class="tag">IA</span>' : ""}${esc(a.title)}${a.count > 1 ? ` <span class="muted">×${a.count}</span>` : ""}<br><span class="muted mono">${(a.mitre || []).map(esc).join(" ")}</span></td>
+      <td>${esc(a.hostname)}</td><td>${pill("vd-" + v, VERDICT[v] || v)}</td><td class="muted">${ago(a.last_seen)}</td></tr>`;
+  }).join("") || `<tr><td colspan="5" class="empty">Aucune alerte. Lance un agent ou le simulateur d'attaque.</td></tr>`;
+  document.querySelectorAll("#alertRows tr[data-id]").forEach(tr => tr.onclick = () => showAlert(+tr.dataset.id));
+}
+
+async function showAlert(id) {
+  selected = id;
+  document.querySelectorAll("#alertRows tr").forEach(tr => tr.classList.toggle("sel", +tr.dataset.id === id));
+  const a = await api(`/api/alerts/${id}`), ai = a.ai_analysis || {};
+  const hits = new Set(a.event_ids || []);
+  const list = xs => xs && xs.length ? `<ul>${xs.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : '<span class="muted">—</span>';
+  let aiHtml;
+  if (a.ai_status === "done") aiHtml = `
+      <div>${pill("vd-" + a.ai_verdict, VERDICT[a.ai_verdict])} ${pill("lv-" + a.ai_severity, a.ai_severity)}
+        ${a.ai_confidence != null ? `<span class="muted" style="margin-left:8px">confiance</span> <span class="conf"><div style="width:${a.ai_confidence*100}%"></div></span> ${Math.round(a.ai_confidence*100)} %` : ""}</div>
+      ${ai.title ? `<p><b>${esc(ai.title)}</b></p>` : ""}<p>${esc(ai.summary)}</p>
+      ${ai.attack_narrative ? `<div class="section"><h4>Scénario reconstitué</h4><p>${esc(ai.attack_narrative)}</p></div>` : ""}
+      ${ai.evidence ? `<div class="section"><h4>Preuves</h4>${list(ai.evidence)}</div>` : ""}
+      ${ai.recommended_actions ? `<div class="section"><h4>Actions recommandées</h4>${list(ai.recommended_actions)}</div>` : ""}
+      ${ai.false_positive_hypotheses ? `<div class="section"><h4>Hypothèses de faux positif</h4>${list(ai.false_positive_hypotheses)}</div>` : ""}
+      ${(ai.mitre_techniques || []).length ? `<div class="section"><h4>MITRE ATT&amp;CK (IA)</h4>${ai.mitre_techniques.map(m => mitreTag(m.id) + (m.name ? ` <span class="muted">${esc(m.name)}</span>` : "")).join("<br>")}</div>` : ""}
+      <p class="muted" style="font-size:12px">Modèle : ${esc(a.ai_model)}</p>`;
+  else if (a.ai_status === "error") aiHtml = `<p>${pill("vd-error", "Erreur")} ${esc(a.ai_error)}</p>`;
+  else if (a.ai_status === "skipped") aiHtml = `<p class="muted">Alerte sous le seuil d'analyse IA (AI_MIN_LEVEL) ou IA désactivée.</p>`;
+  else aiHtml = `<p>${pill("vd-pending", "Analyse en cours…")} L'analyste IA traite les alertes par ordre de gravité.</p>`;
+
+  document.getElementById("alertDetail").innerHTML = `<div class="detail">
+    <div>${pill("lv-" + a.level, a.level)} <span class="muted">#${a.id} · ${esc(a.source === "ai_hunt" ? "chasse IA" : a.rule_id)} · ${esc(a.hostname)} · ${new Date(a.created_at).toLocaleString("fr")}</span></div>
+    <h2>${esc(a.title)}</h2><p class="muted">${esc(a.description)}</p>
+    <div>${(a.mitre || []).map(mitreTag).join("")}</div>
+    <div class="section"><h4>Analyse de l'IA</h4><div class="ai-box">${aiHtml}</div></div>
+    <div class="section" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+      <span class="muted">Statut : <b>${esc(STATUS[a.status])}</b></span><span style="flex:1"></span>
+      <button class="btn" data-st="investigating">Investiguer</button><button class="btn" data-st="true_positive">Vrai positif</button>
+      <button class="btn" data-st="false_positive">Faux positif</button><button class="btn" data-st="closed">Clôturer</button>
+      ${a.source === "rule" ? '<button class="btn" id="reanalyze">Réanalyser</button>' : ""}
+    </div>
+    <div class="section"><h4>Événements (déclencheurs en rouge)</h4>
+      ${a.events.map(e => `<div class="ev ${hits.has(e.event_id) ? "hit" : ""}"><span class="muted">${esc(e.timestamp.slice(11,19))} ${esc(e.category)}/${esc(e.action)}</span><br>${eventLine(e)}</div>`).join("") || '<span class="muted">—</span>'}
+    </div></div>`;
+  document.querySelectorAll("#alertDetail [data-st]").forEach(b => b.onclick = async () => {
+    await api(`/api/alerts/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status: b.dataset.st }) });
+    showAlert(id); loadAlerts();
+  });
+  const re = document.getElementById("reanalyze");
+  if (re) re.onclick = async () => { await api(`/api/alerts/${id}/reanalyze`, { method: "POST" }); showAlert(id); };
+}
+
+async function loadEvents() {
+  const q = document.getElementById("evQ").value, c = document.getElementById("evCat").value;
+  const rows = await api(`/api/events?q=${encodeURIComponent(q)}&category=${encodeURIComponent(c)}&limit=300`);
+  document.getElementById("evRows").innerHTML = rows.map(e => `<tr><td class="mono muted">${esc(e.timestamp.slice(0,19).replace("T"," "))}</td><td>${esc(e.hostname)}</td>
+    <td><span class="tag">${esc(e.category)}</span><br><span class="muted">${esc(e.action)}</span></td><td class="mono">${eventLine(e)}</td></tr>`).join("")
+    || `<tr><td colspan="4" class="empty">Aucun événement.</td></tr>`;
+}
+
+async function loadHosts() {
+  const rows = await api("/api/hosts");
+  document.getElementById("hostRows").innerHTML = rows.map(h => {
+    const online = Date.now() - new Date(h.last_seen) < 180000;
+    return `<tr><td><span class="dot ${online ? "" : "off"}" style="display:inline-block;margin-right:8px"></span>${esc(h.hostname)}<br><span class="muted mono">${esc(h.agent_id)}</span></td>
+      <td>${esc(h.os)}<br><span class="muted">${esc(h.os_version)}</span></td><td>${esc(h.agent_version)}</td><td>${ago(h.last_seen)}</td><td>${h.events}</td><td>${h.open_alerts}</td></tr>`;
+  }).join("") || `<tr><td colspan="6" class="empty">Aucun agent n'a encore contacté la console.</td></tr>`;
+}
+
+async function loadHunts() {
+  const rows = await api("/api/hunts");
+  document.getElementById("huntList").innerHTML = rows.map(h => {
+    const r = h.report || {};
+    return `<div class="detail" style="border-bottom:1px solid var(--line)">
+      <div>${r.risk_level ? pill("lv-" + r.risk_level, "risque " + r.risk_level) : ""} <b>${esc(h.hostname)}</b>
+        <span class="muted">${esc(h.window_start.slice(0,16).replace("T"," "))} → ${esc(h.window_end.slice(11,16))} UTC · ${esc(h.model)}</span></div>
+      ${h.error ? `<p>${pill("vd-error", "Erreur")} ${esc(h.error)}</p>` : `<p>${esc(r.host_assessment)}</p>`}
+      ${(r.findings || []).map(f => `<div class="ev hit">${pill("lv-" + f.severity, f.severity)} <b>${esc(f.title)}</b> ${(f.mitre||[]).map(mitreTag).join("")}<br>${esc(f.rationale)}</div>`).join("")}
+    </div>`;
+  }).join("") || `<div class="empty">Aucune chasse pour l'instant. Elles tournent toutes les HUNT_INTERVAL_MINUTES.</div>`;
+}
+
+async function loadRules() {
+  const rows = await api("/api/rules");
+  document.getElementById("ruleRows").innerHTML = rows.map(r => `<tr><td>${pill("lv-" + r.level, r.level)}</td>
+    <td><b>${esc(r.title)}</b><br><span class="muted">${esc(r.description)}</span><br><span class="mono muted">${esc(r.id)}${r.threshold ? ` · seuil ${r.threshold.count} en ${r.threshold.window_seconds} s` : ""}</span></td>
+    <td>${esc(r.category)}</td><td>${r.mitre.map(mitreTag).join("")}</td></tr>`).join("");
+}
+
+const loaders = { alerts: loadAlerts, events: loadEvents, hosts: loadHosts, hunts: loadHunts, rules: loadRules };
+document.querySelectorAll("#nav button").forEach(b => b.onclick = () => {
+  tab = b.dataset.tab;
+  document.querySelectorAll("#nav button").forEach(x => x.classList.toggle("active", x === b));
+  Object.keys(loaders).forEach(k => document.getElementById("tab-" + k).classList.toggle("hidden", k !== tab));
+  loaders[tab]();
+});
+document.getElementById("alertFilter").onchange = loadAlerts;
+document.getElementById("evGo").onclick = loadEvents;
+document.getElementById("evQ").onkeydown = e => { if (e.key === "Enter") loadEvents(); };
+document.getElementById("huntNow").onclick = async () => { await api("/api/hunts/run", { method: "POST" }); setTimeout(loadHunts, 1500); };
+
+async function refresh() {
+  try {
+    await loadStats();
+    if (tab === "alerts") { await loadAlerts(); if (selected) await showAlert(selected); }
+    else if (tab === "hosts" || tab === "hunts") await loaders[tab]();
+  } catch (e) { console.error(e); }
+}
+refresh(); setInterval(refresh, 5000);
+</script>
+</body>
+</html>

@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+console/.env
+console/*.db
+console/*.db-*
+.DS_Store
+.claude/

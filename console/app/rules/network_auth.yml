@@ -1,0 +1,42 @@
+# Réseau et authentification
+id: net-suspicious-port
+title: Connexion sortante vers un port typique de C2
+description: Port souvent utilisé par Metasploit, des RAT ou des reverse shells.
+level: high
+mitre: [T1571]
+category: network
+action: connection_opened
+match:
+  data.remote_port|in: [4444, 4445, 1337, 31337, 5555, 6666, 6667, 9001, 12345]
+---
+id: net-shell-listener
+title: Interpréteur ou netcat en écoute réseau
+description: Un shell, netcat ou un interpréteur ouvre un port en écoute (bind shell possible).
+level: medium
+mitre: [T1571, T1059]
+category: network
+action: port_listening
+match:
+  data.process_name|re: '^(nc|ncat|netcat|socat|bash|sh|zsh|python[0-9.]*|perl|ruby|powershell(\.exe)?)$'
+---
+id: auth-bruteforce
+title: Force brute sur l'authentification
+description: Au moins 5 échecs d'authentification en 2 minutes depuis la même source.
+level: high
+mitre: [T1110.001]
+category: auth
+action: login_failed
+threshold:
+  count: 5
+  window_seconds: 120
+  group_by: data.ip
+---
+id: auth-sudo-shell
+title: Shell root obtenu via sudo
+description: sudo utilisé pour ouvrir un shell interactif root.
+level: medium
+mitre: [T1548.003]
+category: auth
+action: sudo_command
+match:
+  data.command|re: '^(/usr/bin/|/bin/)?(su|bash|sh|zsh)(\s+-\w*)?\s*$'
